@@ -34,7 +34,7 @@ button{font-family:inherit}
 .chip i{font-style:normal;font-size:11px;color:#9ca3af;margin-left:2px}
 .chip.active{background:#1f2937;border-color:#1f2937;color:#fff}
 .chip.active i{color:#d1d5db}
-.sorts{display:flex;gap:6px;align-items:center}
+.sorts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .sort-btn{appearance:none;border:1px solid #d1d5db;background:#fff;color:#4b5563;font-size:12px;border-radius:8px;padding:5px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .sort-btn.active{background:#ea580c;border-color:#ea580c;color:#fff;font-weight:600}
 .sort-btn .arrow{font-size:11px}
@@ -150,8 +150,10 @@ button{font-family:inherit}
       <button class="chip" data-status="all">全部<i id="c-all">·</i></button>
     </div>
     <div class="sorts">
-      <button class="sort-btn active" data-sort="activity">活动时间<span class="arrow" id="arrow-activity">↑</span></button>
-      <button class="sort-btn" data-sort="post">发帖时间<span class="arrow" id="arrow-post"></span></button>
+      <button class="sort-btn" data-sort="activity" data-order="desc">活动时间：从晚到近</button>
+      <button class="sort-btn active" data-sort="activity" data-order="asc">活动时间：从近到晚</button>
+      <button class="sort-btn" data-sort="post" data-order="desc">发帖日期：由晚及近</button>
+      <button class="sort-btn" data-sort="post" data-order="asc">发帖日期：由近及晚</button>
       <button class="search-btn" id="searchToggle" title="搜索">🔍</button>
     </div>
     <div class="searchbar" id="searchBar">
@@ -366,8 +368,8 @@ button{font-family:inherit}
   function renderSortBtns(){
     document.querySelectorAll('[data-sort]').forEach(function(btn){
       var t = btn.getAttribute('data-sort');
-      btn.classList.toggle('active', t === state.sortType);
-      $('#arrow-'+t).textContent = (t === state.sortType) ? (state.sortOrder === 'asc' ? '↑' : '↓') : '';
+      var o = btn.getAttribute('data-order');
+      btn.classList.toggle('active', t === state.sortType && o === state.sortOrder);
     });
   }
 
@@ -471,9 +473,8 @@ button{font-family:inherit}
     // 排序
     document.querySelectorAll('[data-sort]').forEach(function(btn){
       btn.addEventListener('click', function(){
-        var t = btn.getAttribute('data-sort');
-        if(t === state.sortType){ state.sortOrder = state.sortOrder === 'asc' ? 'desc' : 'asc'; }
-        else { state.sortType = t; state.sortOrder = 'asc'; }
+        state.sortType = btn.getAttribute('data-sort');
+        state.sortOrder = btn.getAttribute('data-order');
         save(); renderSortBtns(); render();
       });
     });
