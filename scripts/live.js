@@ -292,7 +292,8 @@
   }
 
   // ---------- 主入口：实时抓取并与现有数据合并 ----------
-  function refresh(baseRaw) {
+  // onList(snapshot, genAt) 在列表页抓取完成后立即回调，先刷新时间与列表，详情随后补充
+  function refresh(baseRaw, onList) {
     var base = Array.isArray(baseRaw) ? baseRaw : [];
     var byTid = {};
     base.forEach(function (a) { byTid[String(a.tid)] = Object.assign({}, a); });
@@ -340,6 +341,12 @@
         enqueue(upcoming[i].tid);
       }
       detailQueue = detailQueue.slice(0, MAX_DETAILS);
+
+      // 列表信息已就绪，先回调刷新页面与「数据更新至」时间
+      if (typeof onList === 'function') {
+        var snapshot = Object.keys(byTid).map(function (k) { return Object.assign({}, byTid[k]); });
+        onList(snapshot, now.dt + '+08:00');
+      }
 
       return mapLimit(detailQueue, CONCURRENCY, function (tid) {
         return fetchForumPage(BASE_URL + '/forum.php?mod=viewthread&tid=' + tid, 0, 0)

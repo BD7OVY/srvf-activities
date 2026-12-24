@@ -226,7 +226,7 @@ button{font-family:inherit}
   <button type="button" id="toBottom" title="滑到页底" aria-label="滑到页底">↓</button>
 </div>
 
-<script src="scripts/live.js?v=1"></script>
+<script src="scripts/live.js?v=2"></script>
 <script>
 (function(){
   'use strict';
@@ -511,13 +511,16 @@ button{font-family:inherit}
     if(!window.SRVFLive){ if(fromClick) load(); return; }
     var btn = $('#refreshBtn');
     btn.classList.add('loading'); btn.textContent = '↻ 同步中';
-    window.SRVFLive.refresh(state.posts.map(function(p){ return p.raw; }))
+    function applyLive(list, genAt){
+      state.posts = list.map(process);
+      renderCounts(); render();
+      var g = parseLocal(genAt.replace('T',' ').replace(/(\+08:00|Z)$/,''));
+      setMeta('数据更新至 ' + (g ? fmtDT(g) : genAt) + ' · 实时',
+              '实时同步自 SRVF 官网 · ' + (g ? fmtFull(g) : genAt));
+    }
+    window.SRVFLive.refresh(state.posts.map(function(p){ return p.raw; }), applyLive)
       .then(function(res){
-        state.posts = res.activities.map(process);
-        renderCounts(); render();
-        var g = parseLocal(res.generatedAt.replace('T',' ').replace(/(\+08:00|Z)$/,''));
-        setMeta('数据更新至 ' + (g ? fmtDT(g) : res.generatedAt) + ' · 实时',
-                '实时同步自 SRVF 官网 · ' + (g ? fmtFull(g) : res.generatedAt));
+        applyLive(res.activities, res.generatedAt);
         btn.classList.remove('loading'); btn.textContent = '↻ 刷新';
         if(fromClick) toast('已实时同步官网最新数据');
       })
