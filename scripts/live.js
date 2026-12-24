@@ -1,13 +1,14 @@
 /* SRVF 活动汇总 · 浏览器端实时抓取
  * 官网 http://www.srvf.cn 仅支持 HTTP 且无 CORS 头，浏览器无法直连。
- * 首选专属服务端代理（JSONP，直连官网实时解析）；专属代理不可用时
- * 回退公共 CORS 代理在浏览器端解析，再失败则使用仓库静态数据。
+ * 首选 Cloudflare Worker 转码代理（原生 CORS，GBK→UTF-8，边缘 30s 缓存）；
+ * 其次公共 CORS 代理；再回退专属服务端代理（JSONP）；最后使用仓库静态数据。
  */
 (function (global) {
   'use strict';
 
   var BASE_URL = 'http://www.srvf.cn';
   var FORUM_URL = BASE_URL + '/forum.php?mod=forumdisplay&fid=45';
+  var CF_WORKER = 'https://srvf-api.bd7ovy.qzz.io/?url=';
   var LIVE_API = 'https://srvf-live-proxy.app.workbuddy.host/api/activities?sharecode=2F3RVM6X4P';
   var CONTENT_MAX = 600;
   var BLOCK_TAGS = ('br|div|p|tr|td|li|ul|ol|table|thead|tbody|h1|h2|h3|h4|h5|h6|' +
@@ -16,6 +17,7 @@
   var CONCURRENCY = 3;
 
   var PROXIES = [
+    function (u) { return CF_WORKER + encodeURIComponent(u); },
     function (u) { return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u); },
     function (u) { return 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u); },
     function (u) { return 'https://api.allorigins.win/get?url=' + encodeURIComponent(u); }
@@ -230,10 +232,11 @@
     return bytes;
   }
 
-  function decodeRaw(buf, contentType, isGetJson) {
+  function decodeRaw(buf, contentType, isGetJson, xDecoded) {
     var ct = (contentType || '').toLowerCase();
     var dec;
-    if (ct.indexOf('gbk') >= 0 || ct.indexOf('gb2312') >= 0 || ct.indexOf('gb18030') >= 0) dec = 'gbk';
+    if (xDecoded === 'utf-8') dec = 'utf-8';
+    else if (ct.indexOf('gbk') >= 0 || ct.indexOf('gb2312') >= 0 || ct.indexOf('gb18030') >= 0) dec = 'gbk';
     else if (ct.indexOf('utf-8') >= 0) dec = 'utf-8';
     else dec = 'gbk';
     var text;
@@ -252,13 +255,15 @@
     if (proxyIdx >= PROXIES.length) {
       return Promise.reject(new Error('代理均不可用'));
     }
-    var isGetJson = proxyIdx === 2;
-    var target = url + (url.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now() + Math.random().toString(16).slice(2);
+    var isGetJson = proxyIdx === 3;
+    // Worker 有 30 秒边缘缓存，不加随机参数；公共代理需绕缓存
+    var target = proxyIdx === 0 ? url
+      : url + (url.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now() + Math.random().toString(16).slice(2);
     return fetch(PROXIES[proxyIdx](target), { cache: 'no-store' })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer().then(function (buf) {
-          var html = decodeRaw(buf, r.headers.get('content-type'), isGetJson);
+          var html = decodeRaw(buf, r.headers.get('content-type'), isGetJson, r.headers.get('X-Decoded'));
           if (html.indexOf('normalthread_') < 0 && html.indexOf('act pbm cl') < 0) {
             throw new Error('返回内容非论坛页面');
           }
@@ -334,24 +339,25 @@
 
   // ---------- 主入口：实时抓取并与现有数据合并 ----------
   // onList(snapshot, genAt) 在列表页抓取完成后立即回调，先刷新时间与列表，详情随后补充
+  // 优先级：Cloudflare Worker → 公共 CORS 代理 → 专属 JSONP 代理 → 静态 JSON
   function refresh(baseRaw, onList) {
-    return fetchDedicatedProxy().then(function (data) {
-      if (!data || !Array.isArray(data.activities) || !data.activities.length) {
-        throw new Error('专属代理返回为空');
-      }
-      var merged = mergeDedicated(baseRaw, data);
-      if (typeof onList === 'function') onList(merged.list, merged.generatedAt);
-      return {
-        ok: true, activities: merged.list, generatedAt: merged.generatedAt,
-        live: true, source: 'dedicated', detailCount: data.activities.length,
-        stubCount: data.activities.length
-      };
-    }).catch(function () {
-      return refreshViaPublicProxies(baseRaw, onList);
+    return refreshViaProxies(baseRaw, onList).catch(function () {
+      return fetchDedicatedProxy().then(function (data) {
+        if (!data || !Array.isArray(data.activities) || !data.activities.length) {
+          throw new Error('专属代理返回为空');
+        }
+        var merged = mergeDedicated(baseRaw, data);
+        if (typeof onList === 'function') onList(merged.list, merged.generatedAt);
+        return {
+          ok: true, activities: merged.list, generatedAt: merged.generatedAt,
+          live: true, source: 'dedicated', detailCount: data.activities.length,
+          stubCount: data.activities.length
+        };
+      });
     });
   }
 
-  function refreshViaPublicProxies(baseRaw, onList) {
+  function refreshViaProxies(baseRaw, onList) {
     var base = Array.isArray(baseRaw) ? baseRaw : [];
     var byTid = {};
     base.forEach(function (a) { byTid[String(a.tid)] = Object.assign({}, a); });
