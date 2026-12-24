@@ -30,7 +30,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
 
@@ -50,12 +50,13 @@ REFRESH_HOURS = float(os.environ.get("REFRESH_HOURS", "6"))
 KEEP_DAYS = int(os.environ.get("KEEP_DAYS", "90"))
 
 CONTENT_MAX = 600  # 正文摘要最大字符数
+CN_TZ = timezone(timedelta(hours=8))  # GitHub Actions runner 为 UTC，统一换算北京时间
 
 # ---------------- 基础工具 ----------------
 
 def now_local():
-    """本地时间（论坛时间为中国本地时间，不做时区转换）"""
-    return datetime.now()
+    """北京时间（naive datetime，与论坛时间一致，不做时区转换）"""
+    return datetime.now(CN_TZ).replace(tzinfo=None)
 
 
 def now_iso():
@@ -414,9 +415,16 @@ def save_json(path, obj):
 def parse_dt(s):
     if not s:
         return None
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S%z"):
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if d.tzinfo:
+            d = d.astimezone(CN_TZ).replace(tzinfo=None)
+        return d
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
         try:
-            return datetime.strptime(s[:19], fmt)
+            return datetime.strptime(s, fmt)
         except ValueError:
             continue
     return None

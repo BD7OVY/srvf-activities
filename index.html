@@ -226,6 +226,7 @@ button{font-family:inherit}
   <button type="button" id="toBottom" title="滑到页底" aria-label="滑到页底">↓</button>
 </div>
 
+<script src="scripts/live.js?v=1"></script>
 <script>
 (function(){
   'use strict';
@@ -501,7 +502,35 @@ button{font-family:inherit}
     document.body.removeChild(ta);
   }
 
-  // ---------- 加载 ----------
+  // ---------- 加载与实时同步 ----------
+  function setMeta(text, foot){
+    $('#metaUpdate').textContent = text;
+    $('#footGen').textContent = foot;
+  }
+  function syncLive(fromClick){
+    if(!window.SRVFLive){ if(fromClick) load(); return; }
+    var btn = $('#refreshBtn');
+    btn.classList.add('loading'); btn.textContent = '↻ 同步中';
+    window.SRVFLive.refresh(state.posts.map(function(p){ return p.raw; }))
+      .then(function(res){
+        state.posts = res.activities.map(process);
+        renderCounts(); render();
+        var g = parseLocal(res.generatedAt.replace('T',' ').replace(/(\+08:00|Z)$/,''));
+        setMeta('数据更新至 ' + (g ? fmtDT(g) : res.generatedAt) + ' · 实时',
+                '实时同步自 SRVF 官网 · ' + (g ? fmtFull(g) : res.generatedAt));
+        btn.classList.remove('loading'); btn.textContent = '↻ 刷新';
+        if(fromClick) toast('已实时同步官网最新数据');
+      })
+      .catch(function(){
+        btn.classList.remove('loading'); btn.textContent = '↻ 刷新';
+        if(fromClick){
+          toast('实时抓取暂不可用，已载入缓存数据');
+          load();
+        } else {
+          $('#footGen').textContent += ' · 实时同步暂不可用，显示缓存数据';
+        }
+      });
+  }
   function load(){
     var btn = $('#refreshBtn');
     btn.classList.add('loading'); btn.textContent = '↻ 加载中';
@@ -514,9 +543,10 @@ button{font-family:inherit}
         renderCounts(); render();
         if(d.generated_at){
           var g = parseLocal(d.generated_at.replace('T',' ').replace(/(\+08:00|Z)$/,''));
-          $('#metaUpdate').textContent = '数据更新至 ' + (g ? fmtDT(g) : d.generated_at);
-          $('#footGen').textContent = '本页数据生成于 ' + (g ? fmtFull(g) : d.generated_at) + ' · 自动抓取间隔约 1 小时';
+          setMeta('数据更新至 ' + (g ? fmtDT(g) : d.generated_at),
+                  '缓存数据生成于 ' + (g ? fmtFull(g) : d.generated_at) + ' · 打开页面时自动实时同步');
         }
+        syncLive(false);
       })
       .catch(function(e){
         btn.classList.remove('loading'); btn.textContent = '↻ 重试';
@@ -613,8 +643,8 @@ button{font-family:inherit}
     $('#dClose').addEventListener('click', closeDetail);
     $('#detailModal').addEventListener('click', function(e){ if(e.target === this) closeDetail(); });
     document.addEventListener('keydown', function(e){ if(e.key === 'Escape') closeDetail(); });
-    // 刷新
-    $('#refreshBtn').addEventListener('click', load);
+    // 刷新：实时抓取官网最新数据，失败时回退静态缓存
+    $('#refreshBtn').addEventListener('click', function(){ syncLive(true); });
     // 回到页顶 / 滑到页底
     $('#toTop').addEventListener('click', function(){
       window.scrollTo({top:0, behavior:'smooth'});

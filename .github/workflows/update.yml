@@ -2,8 +2,8 @@ name: 定时抓取活动数据
 
 on:
   schedule:
-    # 每小时一次（UTC 第 23 分 ≈ 北京时间 每小时 :23），新帖最长延迟约 1 小时
-    - cron: '23 * * * *'
+    # 每 20 分钟一次（GitHub 高峰期可能延迟/跳过，加密调度以提高命中率）
+    - cron: '*/20 * * * *'
   workflow_dispatch: # 允许在 Actions 页面手动触发
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "数据无变化，跳过提交"
           else
-            git commit -m "chore: 更新活动数据 $(date '+%Y-%m-%d %H:%M')"
+            git commit -m "chore: 更新活动数据 $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')"
             git push
             echo "已提交并推送，Pages 将自动更新"
           fi
