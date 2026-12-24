@@ -187,6 +187,23 @@ def send_one(item, spt, app_token, uid):
     return False, "unknown"
 
 
+def send_test(spt, app_token, uid):
+    """手动验证推送链路：发一条测试消息，不改动 push_queue.json"""
+    item = {
+        "title": "推送通道测试",
+        "post_url": "http://www.srvf.cn/forum.php?mod=forumdisplay&fid=45",
+        "activity_start": "",
+        "activity_end": "",
+        "location": "",
+        "activity_type": "",
+        "author": "",
+        "brief": "这是一条测试消息，收到即表示 SRVF 新活动 WxPusher 推送链路正常。",
+    }
+    ok, detail = send_one(item, spt, app_token, uid)
+    log("测试推送%s：%s" % ("成功" if ok else "失败", detail))
+    return 0 if ok else 1
+
+
 def main():
     spt = (os.environ.get("WXPUSHER_SPT") or "").strip()
     app_token = (os.environ.get("WXPUSHER_APP_TOKEN") or "").strip()
@@ -194,6 +211,9 @@ def main():
     if not spt and not (app_token and uid):
         log("未配置 WXPUSHER_SPT（或 appToken+UID），跳过推送")
         return 0
+
+    if "--test" in sys.argv:
+        return send_test(spt, app_token, uid)
 
     q = load_queue()
     pushed = set(str(x) for x in q["pushed"])

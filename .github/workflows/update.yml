@@ -5,6 +5,12 @@ on:
     # 每 20 分钟一次（GitHub 高峰期可能延迟/跳过，加密调度以提高命中率）
     - cron: '*/20 * * * *'
   workflow_dispatch: # 允许在 Actions 页面手动触发
+    inputs:
+      test_push:
+        description: '发送一条 WxPusher 测试推送（不写队列）'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -25,7 +31,7 @@ jobs:
           WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
           WXPUSHER_APP_TOKEN: ${{ secrets.WXPUSHER_APP_TOKEN }}
           WXPUSHER_UID: ${{ secrets.WXPUSHER_UID }}
-        run: python3 scripts/notify.py
+        run: python3 scripts/notify.py${{ inputs.test_push && ' --test' || '' }}
 
       - name: 提交数据更新
         run: |
