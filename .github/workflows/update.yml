@@ -19,11 +19,19 @@ jobs:
       - name: 抓取论坛活动（增量刷新）
         run: python3 scripts/scrape.py
 
+      - name: 推送新帖通知（WxPusher）
+        env:
+          # 凭证仅在仓库 Settings → Secrets and variables → Actions 中配置
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
+          WXPUSHER_APP_TOKEN: ${{ secrets.WXPUSHER_APP_TOKEN }}
+          WXPUSHER_UID: ${{ secrets.WXPUSHER_UID }}
+        run: python3 scripts/notify.py
+
       - name: 提交数据更新
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/activities.json scripts/state.json
+          git add data/activities.json scripts/state.json data/push_queue.json
           if git diff --cached --quiet; then
             echo "数据无变化，跳过提交"
           else

@@ -459,6 +459,8 @@ def main():
     for a in data.get("activities", []):
         activities[str(a.get("tid"))] = a
     log("本地已有活动 %d 条" % len(activities))
+    before_ids = set(activities.keys())  # 记录运行前已有 tid，仅本次新增帖进入推送队列
+    fetched_new = []
 
     # ---- 1. 扫描列表页 ----
     stubs = []
@@ -560,6 +562,8 @@ def main():
         }
         activities[tid] = record
         state["tids"][tid] = {"detail_fetched_at": now_iso()}
+        if tid not in before_ids:
+            fetched_new.append(record)
         if n < len(detail_queue):
             time.sleep(DELAY)
 
@@ -595,6 +599,12 @@ def main():
     state["runs"] = state.get("runs", 0) + 1
     state["last_run"] = generated
     save_json(STATE_PATH, state)
+
+    # 新帖写入 WxPusher 待推送队列（凭证仅在 notify.py 从环境变量读取）
+    if fetched_new:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from notify import queue_new_posts
+        log("新帖入推送队列 %d 条" % queue_new_posts(fetched_new))
 
     log("完成：共 %d 条活动，本次运行 %.1fs" % (len(result), time.time() - t0))
 
