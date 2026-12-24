@@ -1,13 +1,14 @@
 /* SRVF 活动汇总 · 浏览器端实时抓取
- * 官网 http://www.srvf.cn 仅支持 HTTP 且无 CORS 头，浏览器无法直连，
- * 因此通过支持 CORS 的只读代理获取 GBK 原始页面并在本地解析，
- * 与仓库静态数据合并后刷新页面；代理不可用时自动回退静态数据。
+ * 官网 http://www.srvf.cn 仅支持 HTTP 且无 CORS 头，浏览器无法直连。
+ * 首选专属服务端代理（JSONP，直连官网实时解析）；专属代理不可用时
+ * 回退公共 CORS 代理在浏览器端解析，再失败则使用仓库静态数据。
  */
 (function (global) {
   'use strict';
 
   var BASE_URL = 'http://www.srvf.cn';
   var FORUM_URL = BASE_URL + '/forum.php?mod=forumdisplay&fid=45';
+  var LIVE_API = 'https://srvf-live-proxy.app.workbuddy.host/api/activities?sharecode=2F3RVM6X4P';
   var CONTENT_MAX = 600;
   var BLOCK_TAGS = ('br|div|p|tr|td|li|ul|ol|table|thead|tbody|h1|h2|h3|h4|h5|h6|' +
     'dl|dt|dd|blockquote|pre|hr|center|section|article');
@@ -291,9 +292,66 @@
     return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
   }
 
+  // ---------- 首选：专属代理（JSONP，绕过反代剥离 CORS 头的限制） ----------
+  function fetchDedicatedProxy() {
+    return new Promise(function (resolve, reject) {
+      var cbName = 'SRVFLiveProxyCallback';
+      var s = document.createElement('script');
+      var done = false, timer = null;
+      function finish(err, data) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (s.parentNode) s.parentNode.removeChild(s);
+        try { delete global[cbName]; } catch (e) { global[cbName] = undefined; }
+        if (err) reject(err); else resolve(data);
+      }
+      global[cbName] = function (data) { finish(null, data); };
+      s.onerror = function () { finish(new Error('专属代理不可用')); };
+      timer = setTimeout(function () { finish(new Error('专属代理超时')); }, 25000);
+      s.src = LIVE_API + '&callback=' + cbName + '&_=' + Date.now();
+      (document.head || document.documentElement).appendChild(s);
+    });
+  }
+
+  function mergeDedicated(baseRaw, data) {
+    var byTid = {};
+    (baseRaw || []).forEach(function (a) { byTid[String(a.tid)] = Object.assign({}, a); });
+    (data.activities || []).forEach(function (f) {
+      var tid = String(f.tid);
+      var merged = Object.assign({}, byTid[tid] || {});
+      Object.keys(f).forEach(function (k) {
+        if (f[k] !== undefined && f[k] !== null) merged[k] = f[k];
+      });
+      if (!merged.post_url) merged.post_url = BASE_URL + '/forum.php?mod=viewthread&tid=' + tid;
+      byTid[tid] = merged;
+    });
+    return {
+      list: Object.keys(byTid).map(function (k) { return byTid[k]; }),
+      generatedAt: data.generated_at || (nowParts().dt + '+08:00')
+    };
+  }
+
   // ---------- 主入口：实时抓取并与现有数据合并 ----------
   // onList(snapshot, genAt) 在列表页抓取完成后立即回调，先刷新时间与列表，详情随后补充
   function refresh(baseRaw, onList) {
+    return fetchDedicatedProxy().then(function (data) {
+      if (!data || !Array.isArray(data.activities) || !data.activities.length) {
+        throw new Error('专属代理返回为空');
+      }
+      var merged = mergeDedicated(baseRaw, data);
+      if (typeof onList === 'function') onList(merged.list, merged.generatedAt);
+      return {
+        ok: true, activities: merged.list, generatedAt: merged.generatedAt,
+        live: true, source: 'dedicated', detailCount: data.activities.length,
+        stubCount: data.activities.length
+      };
+    }).catch(function () {
+      return refreshViaPublicProxies(baseRaw, onList);
+    });
+  }
+
+  function refreshViaPublicProxies(baseRaw, onList) {
     var base = Array.isArray(baseRaw) ? baseRaw : [];
     var byTid = {};
     base.forEach(function (a) { byTid[String(a.tid)] = Object.assign({}, a); });
