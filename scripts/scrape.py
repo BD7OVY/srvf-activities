@@ -49,7 +49,7 @@ DELAY = float(os.environ.get("DELAY", "1.0"))
 REFRESH_HOURS = float(os.environ.get("REFRESH_HOURS", "6"))
 KEEP_DAYS = int(os.environ.get("KEEP_DAYS", "90"))
 
-CONTENT_MAX = 600  # 正文摘要最大字符数
+CONTENT_MAX = 1200  # 正文摘要最大字符数
 CN_TZ = timezone(timedelta(hours=8))  # GitHub Actions runner 为 UTC，统一换算北京时间
 
 # ---------------- 基础工具 ----------------
@@ -231,19 +231,38 @@ def parse_post_time(html):
     return norm_dt(m.group(1)) if m else None
 
 
+TF_TD_RE = re.compile(r'<td\b[^>]*\bclass="t_f"[^>]*\bid="postmessage_\d+"[^>]*>', re.I)
+TD_TAG_RE = re.compile(r'</?td\b[^>]*>', re.I)
+
+
+def extract_td_body(html, start):
+    """按 <td> 嵌套深度找到当前单元格闭合前的内容，避免正文内嵌表格时提前截断"""
+    depth = 1
+    for m in TD_TAG_RE.finditer(html, start):
+        if m.group(0).startswith('</'):
+            depth -= 1
+            if depth == 0:
+                return html[start:m.start()]
+        else:
+            depth += 1
+    return html[start:]
+
+
 def parse_first_post(html):
     """提取首帖正文纯文本（去脚本样式与插件界面，压缩空白）"""
-    m = re.search(r'<td class="t_f" id="postmessage_\d+">(.*?)</td>',
-                  html, re.S)
+    m = TF_TD_RE.search(html)
     if not m:
         m = re.search(r'<div class="pcb">(.*?)</div>', html, re.S)
     if not m:
         return ""
-    frag = m.group(1)
-    # 活动插件会把真实正文再嵌一层同名 t_f（外层混有插件界面），取里层
-    inner = re.search(r'<td class="t_f" id="postmessage_\d+">(.*)$', frag, re.S)
-    if inner:
-        frag = inner.group(1)
+    if m.re is TF_TD_RE:
+        frag = extract_td_body(html, m.end())
+        # 活动插件会把真实正文再嵌一层同名 t_f（外层混有插件界面），取里层
+        inner = TF_TD_RE.search(frag)
+        if inner:
+            frag = extract_td_body(frag, inner.end())
+    else:
+        frag = m.group(1)
     txt = clean_tags(frag)
     if len(txt) > CONTENT_MAX:
         txt = txt[:CONTENT_MAX].rstrip() + "…"

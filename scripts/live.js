@@ -10,7 +10,7 @@
   var FORUM_URL = BASE_URL + '/forum.php?mod=forumdisplay&fid=45';
   var CF_WORKER = 'https://srvf-api.bd7ovy.qzz.io/?url=';
   var LIVE_API = 'https://srvf-live-proxy.app.workbuddy.host/api/activities?sharecode=2F3RVM6X4P';
-  var CONTENT_MAX = 600;
+  var CONTENT_MAX = 1200;
   var BLOCK_TAGS = ('br|div|p|tr|td|li|ul|ol|table|thead|tbody|h1|h2|h3|h4|h5|h6|' +
     'dl|dt|dd|blockquote|pre|hr|center|section|article');
   var MAX_DETAILS = 12;   // 单次实时同步最多抓取的详情帖数量，避免页面卡顿
@@ -126,13 +126,34 @@
     return m ? normDt(m[1]) : null;
   }
 
+  // 按 <td> 嵌套深度找到当前单元格的闭合位置，避免正文内嵌表格时提前截断
+  function extractTdBody(html, start) {
+    var re = /<\/?td\b[^>]*>/gi;
+    re.lastIndex = start;
+    var depth = 1, m;
+    while ((m = re.exec(html)) !== null) {
+      if (m[0].charAt(1) === '/') {
+        depth--;
+        if (depth === 0) return html.slice(start, m.index);
+      } else {
+        depth++;
+      }
+    }
+    return html.slice(start);
+  }
+
   function parseFirstPost(html) {
-    var m = html.match(/<td class="t_f" id="postmessage_\d+">([\s\S]*?)<\/td>/) ||
-            html.match(/<div class="pcb">([\s\S]*?)<\/div>/);
-    if (!m) return '';
-    var frag = m[1];
-    var inner = frag.match(/<td class="t_f" id="postmessage_\d+">([\s\S]*)$/);
-    if (inner) frag = inner[1];
+    var tfRe = /<td\b[^>]*\bclass="t_f"[^>]*\bid="postmessage_\d+"[^>]*>/i;
+    var m = tfRe.exec(html);
+    if (!m) {
+      var pcb = html.match(/<div class="pcb">([\s\S]*?)<\/div>/);
+      if (!pcb) return '';
+      var ptxt = cleanTags(pcb[1]);
+      return ptxt.length > CONTENT_MAX ? ptxt.slice(0, CONTENT_MAX).trimEnd() + '…' : ptxt;
+    }
+    var frag = extractTdBody(html, m.index + m[0].length);
+    var inner = tfRe.exec(frag);
+    if (inner) frag = extractTdBody(frag, inner.index + inner[0].length);
     var txt = cleanTags(frag);
     return txt.length > CONTENT_MAX ? txt.slice(0, CONTENT_MAX).trimEnd() + '…' : txt;
   }
