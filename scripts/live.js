@@ -251,15 +251,16 @@
     return text;
   }
 
-  function fetchForumPage(url, proxyIdx, retry) {
+  function fetchForumPage(url, proxyIdx, retry, force) {
     if (proxyIdx >= PROXIES.length) {
       return Promise.reject(new Error('代理均不可用'));
     }
     var isGetJson = proxyIdx === 3;
-    // Worker 有 30 秒边缘缓存，不加随机参数；公共代理需绕缓存
+    // Worker 命中预热缓存，不加随机参数；点击刷新时带 fresh=1 绕过缓存；公共代理需绕缓存
     var target = proxyIdx === 0 ? url
       : url + (url.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now() + Math.random().toString(16).slice(2);
-    return fetch(PROXIES[proxyIdx](target), { cache: 'no-store' })
+    var proxyUrl = PROXIES[proxyIdx](target) + (proxyIdx === 0 && force ? '&fresh=1' : '');
+    return fetch(proxyUrl, { cache: 'no-store' })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer().then(function (buf) {
@@ -267,12 +268,12 @@
           if (html.indexOf('normalthread_') < 0 && html.indexOf('act pbm cl') < 0) {
             throw new Error('返回内容非论坛页面');
           }
-          return html;
+          return { html: html, fetchedAt: r.headers.get('X-Fetched-At') || null };
         });
       })
       .catch(function () {
-        if (retry < 1) return fetchForumPage(url, proxyIdx, retry + 1);
-        return fetchForumPage(url, proxyIdx + 1, 0);
+        if (retry < 1) return fetchForumPage(url, proxyIdx, retry + 1, force);
+        return fetchForumPage(url, proxyIdx + 1, 0, force);
       });
   }
 
@@ -340,8 +341,8 @@
   // ---------- 主入口：实时抓取并与现有数据合并 ----------
   // onList(snapshot, genAt) 在列表页抓取完成后立即回调，先刷新时间与列表，详情随后补充
   // 优先级：Cloudflare Worker → 公共 CORS 代理 → 专属 JSONP 代理 → 静态 JSON
-  function refresh(baseRaw, onList) {
-    return refreshViaProxies(baseRaw, onList).catch(function () {
+  function refresh(baseRaw, onList, force) {
+    return refreshViaProxies(baseRaw, onList, force).catch(function () {
       return fetchDedicatedProxy().then(function (data) {
         if (!data || !Array.isArray(data.activities) || !data.activities.length) {
           throw new Error('专属代理返回为空');
@@ -357,13 +358,15 @@
     });
   }
 
-  function refreshViaProxies(baseRaw, onList) {
+  function refreshViaProxies(baseRaw, onList, force) {
     var base = Array.isArray(baseRaw) ? baseRaw : [];
     var byTid = {};
     base.forEach(function (a) { byTid[String(a.tid)] = Object.assign({}, a); });
     var now = nowParts();
 
-    return fetchForumPage(FORUM_URL, 0, 0).then(function (listHtml) {
+    return fetchForumPage(FORUM_URL, 0, 0, force).then(function (listRes) {
+      var listHtml = listRes.html;
+      var genAt = listRes.fetchedAt || (now.dt + '+08:00');
       var stubs = parseListPage(listHtml);
       if (!stubs.length) throw new Error('列表页无有效帖子');
 
@@ -409,12 +412,12 @@
       // 列表信息已就绪，先回调刷新页面与「数据更新至」时间
       if (typeof onList === 'function') {
         var snapshot = Object.keys(byTid).map(function (k) { return Object.assign({}, byTid[k]); });
-        onList(snapshot, now.dt + '+08:00');
+        onList(snapshot, genAt);
       }
 
       return mapLimit(detailQueue, CONCURRENCY, function (tid) {
-        return fetchForumPage(BASE_URL + '/forum.php?mod=viewthread&tid=' + tid, 0, 0)
-          .then(function (html) { return { tid: tid, info: parseThreadPage(html) }; });
+        return fetchForumPage(BASE_URL + '/forum.php?mod=viewthread&tid=' + tid, 0, 0, force)
+          .then(function (res) { return { tid: tid, info: parseThreadPage(res.html) }; });
       }).then(function (results) {
         var updated = 0;
         results.forEach(function (r) {
@@ -464,7 +467,7 @@
         return {
           ok: true,
           activities: activities,
-          generatedAt: now.dt + '+08:00',
+          generatedAt: genAt,
           live: true,
           detailCount: updated,
           stubCount: stubs.length

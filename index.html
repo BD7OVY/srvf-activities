@@ -226,7 +226,7 @@ button{font-family:inherit}
   <button type="button" id="toBottom" title="滑到页底" aria-label="滑到页底">↓ 到底</button>
 </div>
 
-<script src="scripts/live.js?v=4"></script>
+<script src="scripts/live.js?v=5"></script>
 <script>
 (function(){
   'use strict';
@@ -518,7 +518,7 @@ button{font-family:inherit}
       setMeta('数据更新至 ' + (g ? fmtDT(g) : genAt) + ' · 实时',
               '实时同步自 SRVF 官网 · ' + (g ? fmtFull(g) : genAt));
     }
-    window.SRVFLive.refresh(state.posts.map(function(p){ return p.raw; }), applyLive)
+    window.SRVFLive.refresh(state.posts.map(function(p){ return p.raw; }), applyLive, !!fromClick)
       .then(function(res){
         applyLive(res.activities, res.generatedAt);
         btn.classList.remove('loading'); btn.textContent = '↻ 刷新';
