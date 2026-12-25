@@ -113,14 +113,14 @@
 
 ### 4.1 六步流程
 
-1. **抓列表**：`fetchAndCache(LIST_URL, 2)`，带 2 轮重试。
+1. **抓列表**：`fetchAndCache(LIST_URL, tries, timeoutMs, true)`，**缓存优先**（TTL 300s 内不重复打源站），Miss 时带 15s 超时 + 1.5s 退避重试；源站连续失败时自动进入退避降级（1 轮、12s、5~30 分钟）。
 2. **挑出新帖**：正则提取第一页所有 `tid`，过滤条件为
    `tid > BASELINE_MAX_TID (19770)` **且** `tid` 不在 KV 的 `pushed_tids` 中，单次最多取 3 条（`MAX_PUSH_PER_CRON = 3`）防止限流和超时。
    - `19770` 是 2026-12-25 启用 Worker 推送时的论坛最大 tid，作为**历史基线**，避免一上线就把几百条老帖全推一遍。
-3. **串行抓详情**：把「预热用的最新 3 帖」和「待推送新帖」合并去重，逐个抓取（**不并发**，因为老站并发容易断连）。每次请求 20 秒超时、失败 600ms 后重试，共 2 轮；失败时打印真实错误原因。
+3. **按需串行抓详情**：`PREWARM_DETAILS = 0`，**无新 tid 时完全跳过详情抓取**（日源站请求从约 1,152 降到约 288，约降 75%）；仅当有新 tid 时把待推送 tid 合并去重、逐个串行抓取并复用缓存。每次 15s 超时、失败 1.5s 后退避重试，最多 2 轮，失败打印真实错误原因。
 4. **解析成消息**：`parseDetail()` 得到标题、发帖人、发帖时间、活动时间/地点/类型、120 字简要、原帖链接；`buildMessage()` 拼成 WxPusher App 消息卡片，并附带「查看活动原帖」与「打开活动汇总页」两个链接。
-5. **POST WxPusher**：调用 `https://wxpusher.zjiecode.com/api/send/message/simple-push`，请求体带 `spt`（极简推送令牌）、`content`、`summary`、`contentType: 2`、`url`。返回 `code === 1000` 且明细全部成功才算推送成功。
-6. **写 KV 去重**：只有推送成功的 tid 才 `pushed.add(tid)` 并写回 `SRVF_STATE` KV 的 `pushed_tids`；**详情抓取或推送失败不写 KV**，下一轮 Cron 会自动重试，保证不漏推、也不重复轰炸。
+5. **POST WxPusher（多人接口）**：同时支持 WxPusher 两种官方接口，可单选或同时启用——① `WXPUSHER_SPT` 填 1~10 个 SPT（逗号/空格/换行分隔），1 个用 `spt`、多个用 `sptList` 一次批量 POST `/api/send/message/simple-push`；② `WXPUSHER_APP_TOKEN` + `WXPUSHER_UIDS`（多个 UID）和/或 `WXPUSHER_TOPIC_IDS`（多个主题 ID），POST `/api/send/message` 群发，带 `contentType: 2`、`verifyPayType: 0`。顶层 `code === 1000` 且每个目标明细 `code === 1000` 才算受理成功；所有配置目标全成功才写 KV。
+6. **写 KV 去重与退避**：只有推送成功的 tid 才 `pushed.add(tid)` 并写回 `SRVF_STATE` KV 的 `pushed_tids`；**详情抓取或推送失败不写 KV**，下一轮 Cron 自动重试。源站连续失败写入 KV `fail_state`，随后 5/10/20/30 分钟内降为 1 轮重试 + 12s 超时，成功一轮后清零；退避不影响新帖检测与推送。
 
 ### 4.2 为什么推送不需要 GitHub Actions
 
@@ -164,7 +164,7 @@
 | Cloudflare Cron Triggers | 定时器 | `*/5 * * * *`，每 5 分钟唤醒 Worker 预热 + 检测 + 推送 |
 | Cloudflare Cache API | 边缘缓存 | TTL 300s，承接页面秒开与 `fresh=1` 强制刷新 |
 | `bd7ovy.qzz.io` | 自有域名（Cloudflare DNS） | 绑定 `srvf-api.bd7ovy.qzz.io`；`workers.dev` 在大陆常被墙，故用自有域 |
-| WxPusher | 第三方推送服务 | 极简推送 SPT API，把消息送达 WxPusher App 的极简推送收件箱 |
+| WxPusher | 第三方推送服务 | 极简推送 `sptList`（最多 10 个 SPT）+ 标准推送 `appToken`/`uids`/`topicIds`，支持多人送达 WxPusher App |
 | Python 3 标准库 | 开发语言 | `scrape.py`、`notify.py`，只用 `urllib/re/json/html/pathlib`，Actions 免装依赖 |
 | JavaScript（Worker / 浏览器） | 开发语言 | `worker.js`、`live.js`，正则解析 + fetch + Cache API |
 | Node.js | 本地验证 | 用真实论坛 HTML mock 模拟 Cron，验证解析、去重与消息格式 |
@@ -196,13 +196,14 @@
 |---|---|---|
 | `TTL` | `300` 秒 | Worker 缓存有效期，与 Cron 周期一致 |
 | Cron | `*/5 * * * *` | 每 5 分钟预热 + 检测 + 推送 |
-| `PREWARM_DETAILS` | `3` | 每次预热最新 3 条详情 |
+| `PREWARM_DETAILS` | `0` | 无新 tid 时不预热详情，节省约 75% 源站请求 |
 | `MAX_PUSH_PER_CRON` | `3` | 单次 Cron 最多推 3 条新帖 |
 | `BASELINE_MAX_TID` | `19770` | 启用推送时的历史基线，只推更大的 tid |
 | `KV_KEY` | `pushed_tids` | KV 里存已推送 tid 数组的键名 |
-| 源站超时 / 重试 | `20s` / `2` 轮 | 每个详情请求串行执行，应对老站慢速断连 |
+| 源站超时 / 重试 | `15s` / `1.5s` 退避 × `2` 轮 | 详情串行；连续失败时 KV `fail_state` 触发 5~30 分钟退避（1 轮 / 12s） |
 | `CONTENT_MAX` | `1200` 字 | 活动详情正文摘要上限；推送消息摘要 120 字 |
-| 推送接口 | `.../simple-push` | WxPusher 极简推送，`contentType: 2`（HTML） |
+| 推送接口 | `.../simple-push` 与 `/api/send/message` | 多人：`sptList` 或 `appToken`+`uids`/`topicIds`，`contentType: 2`，凭证仅从 env 读取 |
+| 前端节流 | `60s` / `MAX_DETAILS=6` | 手动刷新冷却 60 秒，单次实时同步最多抓 6 条详情（并发 3） |
 
 ---
 
@@ -215,6 +216,7 @@
 5. **修源站抖动**：首次部署后日志出现 `详情抓取失败 tid=19772/19773: Network connection lost`，改为详情串行 + 20s 超时 + 2 轮重试 + 打印真实错误。
 6. **验收通过**：2026-12-25 15:27:24 收到 tid=19772 推送，标题、时间、地点、类型、发帖人、简要、原帖与汇总页链接均正确。
 7. **保留全量新增 tid 推送**：tid=19773 是 12-25 补发的已结束活动（活动时间 2026-12-22 11:09），网页端默认「待参加」视图会隐藏它（点「全部」可见），但已推送到 WxPusher App。按用户要求，推送端**不做活动时间过滤**，所有新增 tid 一律推送，避免漏看事后补发的活动；两边定位不同：网页端默认看待参加，推送端负责不漏任何新帖。
+8. **源站节能与多人推送**：实测 srvf.cn 为 IIS + WAF 动态页（`no-store`、每次新 saltkey、列表 76KB/详情 56KB、串行中位 4~5s），5 分钟频率约 0.013 req/s 不会压垮源站，但原实现每轮固定重抓 3 条详情且未读缓存。改为缓存优先 + 无新帖跳过详情 + 失败退避（15s/1.5s）+ 前端 60s 冷却与 `MAX_DETAILS=6`；同时将单 SPT 扩展为官方 `sptList`（最多 10 人）与 `appToken`+`uids`/`topicIds` 标准多人接口，Actions 侧 `notify.py` 同步支持。
 
 ---
 
@@ -222,10 +224,13 @@
 
 | 日志关键字 | 含义 | 处理 |
 |---|---|---|
-| `未配置 WXPUSHER_SPT，跳过新帖推送` | 没配 Secret 或误勾成普通「变量」 | Dashboard → 设置 → 变量和机密，确认勾了「密钥」 |
+| `未配置 WxPusher 收件人（SPT 或 appToken+UID）` | 没配 Secret 或误勾成普通「变量」 | Dashboard → 设置 → 变量和机密，确认变量名与勾了「密钥」 |
+| `推送目标：SPT×N，UID×N，Topic×N` | 多人目标已生效（凭证值已脱敏） | 正常；N 为本次送达的目标数量，最多 10 个 SPT |
 | `未绑定 SRVF_STATE KV，跳过新帖推送` | KV 未建或未绑定到**生产**环境 | 先在 存储/Storage → KV 建命名空间，再回 设置 → 绑定 添加 `SRVF_STATE`，最后点「部署」 |
-| `预热完成：列表 + 3/3 条详情` | 正常（带斜杠计数的是带重试的最终版） | 无需操作 |
-| `预热完成：列表 + 3 条详情` | 无斜杠 = 旧版代码 | 只需复制最终版 `worker.js` 覆盖部署一次 |
+| `预热完成：列表 + 0/0 条详情，无新帖` | 最新节能版正常：无新帖不抓详情 | 无需操作 |
+| `预热完成：列表 + N/M 条详情` | 有新 tid 时按需抓详情，N/M 为成功数 | 若 N < M 看下方「详情抓取失败」 |
+| `退避 5/10/20/30 分钟（降低重试）` | 源站连续失败，已自动降级保护 | 正常；成功后下一轮自动清零恢复 |
+| `预热完成：列表 + 3 条详情`（无斜杠且预热 3 条） | 旧版代码 | 复制最终版 `worker.js` 覆盖部署一次 |
 | `详情抓取失败 tid=...：<原因>` | 源站慢或断连，失败不写 KV | 等下一轮自动重试；若持续失败检查源站连通性 |
 | `推送失败 tid=... code=... msg=...` | KV/Secret 已读到，WxPusher 侧报错 | 根据 code/msg 排查 SPT 是否有效或被限流 |
 | `已推送 tid=...` / `推送完成：成功 N 条，失败 K 条` | 推送成功 | WxPusher App 查收 |
@@ -240,4 +245,5 @@
 - **换电脑 / 重新部署**：直接照 `srvf-worker-部署教程.html` 走 6 步；Secret 和 KV 一旦建好不用重建，只需覆盖 `worker.js`。
 - **调整历史基线**：若以后想推送更早的帖子，改 `BASELINE_MAX_TID` 并重新部署；注意可能一次推大量旧帖。
 - **清空已推记录**：删除 KV 命名空间 `SRVF_STATE` 里的 `pushed_tids` 键即可重新推送（慎用，会重推 19770 之后所有列表帖）。
+- **增加收件人**：在 `WXPUSHER_SPT` 的值里用英文逗号追加 SPT（最多 10 个）即可，无需改代码；或新增 Secret `WXPUSHER_APP_TOKEN` + `WXPUSHER_UIDS`/`WXPUSHER_TOPIC_IDS` 走标准多人接口。Actions 侧对应在 Secrets 里改 `WXPUSHER_SPT` / `WXPUSHER_UIDS`。
 - **隐私红线**：公开网络只保留 `BD7OVY`，不得出现真名与深圳定位；`tar1090-cn` 非本人维护；任何 SPT / UID / sharecode 只能放 Secrets，绝不写进公开代码或聊天。

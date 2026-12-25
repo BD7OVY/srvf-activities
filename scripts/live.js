@@ -13,7 +13,7 @@
   var CONTENT_MAX = 1200;
   var BLOCK_TAGS = ('br|div|p|tr|td|li|ul|ol|table|thead|tbody|h1|h2|h3|h4|h5|h6|' +
     'dl|dt|dd|blockquote|pre|hr|center|section|article');
-  var MAX_DETAILS = 12;   // 单次实时同步最多抓取的详情帖数量，避免页面卡顿
+  var MAX_DETAILS = 6;    // 单次实时同步最多抓取的详情帖数量，减轻源站压力并避免页面卡顿
   var CONCURRENCY = 3;
 
   var PROXIES = [

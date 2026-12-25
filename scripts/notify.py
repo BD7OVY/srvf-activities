@@ -3,8 +3,11 @@
 
 设计要点：
 - 凭证只从环境变量读取（GitHub Actions Secrets），不落盘、不进日志、不进公开仓库。
-- 默认使用极简推送 SPT（POST /api/send/message/simple-push）；
-  若未配置 SPT 但配置了 WXPUSHER_APP_TOKEN + WXPUSHER_UID，则回退标准推送。
+- 支持多人推送：
+  ① WXPUSHER_SPT 可填多个 SPT（逗号/空格/换行分隔，最多 10 个），走官方 sptList 批量接口；
+  ② WXPUSHER_APP_TOKEN + WXPUSHER_UIDS（或 WXPUSHER_UID，逗号分隔多个 UID）
+     与 WXPUSHER_TOPIC_IDS（逗号分隔多个主题 ID），走标准多人/群发接口；
+  两种可同时配置，互为补充。
 - 去重：成功推送的 tid 记入 data/push_queue.json 的 pushed 列表；
   失败保留在 pending 并做退避，下次运行自动重试。
 - 未配置任何凭证时安静跳过，不影响抓取与主流程。
@@ -41,7 +44,7 @@ def now_iso():
 
 def mask(s):
     """日志脱敏：隐藏任何 SPT_ / AT_ 令牌"""
-    return re.sub(r"\b(SPT|AT)_[A-Za-z0-9]+\b", r"\1_***", str(s))
+    return re.sub(r"\b(SPT|AT|UID)_[A-Za-z0-9]+\b", r"\1_***", str(s))
 
 
 def log(msg):
@@ -153,41 +156,49 @@ def is_success(res):
     return True
 
 
-def send_one(item, spt, app_token, uid):
+def split_values(s):
+    """解析逗号/分号/空格/换行分隔的多个凭证或目标"""
+    return list(dict.fromkeys(x.strip() for x in re.split(r"[\s,;，；、\n]+", str(s or "")) if x.strip()))
+
+
+def send_one(item, spts, app_token, uids, topic_ids):
     content, summary = build_message(item)
-    if spt:
+    ok_all, detail = True, []
+    # ① 极简推送：1 个用 spt，多个用官方 sptList（最多 10 个令牌）
+    if spts:
         payload = {
-            "spt": spt,
+            ("spt" if len(spts) == 1 else "sptList"): (spts[0] if len(spts) == 1 else spts[:10]),
             "content": content,
             "summary": summary,
             "contentType": 2,
             "url": item["post_url"],
         }
-        url = SIMPLE_PUSH_URL
-    else:
+        status, res = http_post_json(SIMPLE_PUSH_URL, payload)
+        if not is_success(res):
+            ok_all = False
+            detail.append("SPT×%d HTTP %s / code=%s / msg=%s" % (len(spts), status, res.get("code"), res.get("msg")))
+    # ② 标准推送：一个 appToken 群发给多个 UID / Topic
+    if app_token and (uids or topic_ids):
         payload = {
             "appToken": app_token,
-            "uids": [uid],
             "content": content,
             "summary": summary,
             "contentType": 2,
             "url": item["post_url"],
             "verifyPayType": 0,
         }
-        url = STANDARD_PUSH_URL
-    # 网络层最多重试 1 次
-    for attempt in range(2):
-        status, res = http_post_json(url, payload)
-        if is_success(res):
-            return True, "accepted"
-        if status == 0 and attempt == 0:
-            time.sleep(1)
-            continue
-        return False, "HTTP %s / code=%s / msg=%s" % (status, res.get("code"), res.get("msg"))
-    return False, "unknown"
+        if uids:
+            payload["uids"] = uids
+        if topic_ids:
+            payload["topicIds"] = topic_ids
+        status, res = http_post_json(STANDARD_PUSH_URL, payload)
+        if not is_success(res):
+            ok_all = False
+            detail.append("标准推送 HTTP %s / code=%s / msg=%s" % (status, res.get("code"), res.get("msg")))
+    return ok_all, ("accepted" if ok_all else "; ".join(detail))
 
 
-def send_test(spt, app_token, uid):
+def send_test(spts, app_token, uids, topic_ids):
     """手动验证推送链路：发一条测试消息，不改动 push_queue.json"""
     item = {
         "title": "推送通道测试",
@@ -199,21 +210,23 @@ def send_test(spt, app_token, uid):
         "author": "",
         "brief": "这是一条测试消息，收到即表示 SRVF 新活动 WxPusher 推送链路正常。",
     }
-    ok, detail = send_one(item, spt, app_token, uid)
+    ok, detail = send_one(item, spts, app_token, uids, topic_ids)
     log("测试推送%s：%s" % ("成功" if ok else "失败", detail))
     return 0 if ok else 1
 
 
 def main():
-    spt = (os.environ.get("WXPUSHER_SPT") or "").strip()
+    spts = split_values(os.environ.get("WXPUSHER_SPT"))[:10]
     app_token = (os.environ.get("WXPUSHER_APP_TOKEN") or "").strip()
-    uid = (os.environ.get("WXPUSHER_UID") or "").strip()
-    if not spt and not (app_token and uid):
-        log("未配置 WXPUSHER_SPT（或 appToken+UID），跳过推送")
+    uids = split_values(os.environ.get("WXPUSHER_UIDS") or os.environ.get("WXPUSHER_UID"))
+    topic_ids = [int(x) for x in split_values(os.environ.get("WXPUSHER_TOPIC_IDS")) if x.lstrip("-").isdigit()]
+    if not spts and not (app_token and (uids or topic_ids)):
+        log("未配置 WXPUSHER_SPT（或 appToken+UIDS/TOPIC_IDS），跳过推送")
         return 0
+    log("推送目标：SPT×%d，UID×%d，Topic×%d" % (len(spts), len(uids), len(topic_ids)))
 
     if "--test" in sys.argv:
-        return send_test(spt, app_token, uid)
+        return send_test(spts, app_token, uids, topic_ids)
 
     q = load_queue()
     pushed = set(str(x) for x in q["pushed"])
@@ -249,7 +262,7 @@ def main():
     for tid in batch:
         item = pending[tid]
         try:
-            ok, detail = send_one(item, spt, app_token, uid)
+            ok, detail = send_one(item, spts, app_token, uids, topic_ids)
         except Exception as e:
             ok, detail = False, str(e)
         if ok:

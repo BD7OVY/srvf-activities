@@ -226,7 +226,7 @@ button{font-family:inherit}
   <button type="button" id="toBottom" title="滑到页底" aria-label="滑到页底">↓ 到底</button>
 </div>
 
-<script src="scripts/live.js?v=6"></script>
+<script src="scripts/live.js?v=7"></script>
 <script>
 (function(){
   'use strict';
@@ -507,8 +507,18 @@ button{font-family:inherit}
     $('#metaUpdate').textContent = text;
     $('#footGen').textContent = foot;
   }
+  var REFRESH_COOLDOWN_MS = 60000;   // 手动刷新冷却，避免频繁 fresh=1 放大源站压力
+  var lastManualRefresh = 0;
   function syncLive(fromClick){
     if(!window.SRVFLive){ if(fromClick) load(); return; }
+    if(fromClick){
+      var elapsed = Date.now() - lastManualRefresh;
+      if(elapsed < REFRESH_COOLDOWN_MS){
+        toast('刷新太频繁，请 ' + Math.ceil((REFRESH_COOLDOWN_MS - elapsed) / 1000) + ' 秒后再试');
+        return;
+      }
+      lastManualRefresh = Date.now();
+    }
     var btn = $('#refreshBtn');
     btn.classList.add('loading'); btn.textContent = '↻ 同步中';
     function applyLive(list, genAt){
