@@ -25,13 +25,16 @@ jobs:
       - name: 抓取论坛活动（增量刷新）
         run: python3 scripts/scrape.py
 
-      - name: 推送新帖通知（WxPusher）
+      # 新帖定时推送统一由 Cloudflare Worker Cron 负责（KV 去重）；
+      # 此处只在手动勾选 test_push 时发一条测试消息，避免两条链路各自去重造成重复推送
+      - name: 测试推送通道（仅手动勾选时）
+        if: ${{ inputs.test_push }}
         env:
           # 凭证仅在仓库 Settings → Secrets and variables → Actions 中配置
           WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
           WXPUSHER_APP_TOKEN: ${{ secrets.WXPUSHER_APP_TOKEN }}
           WXPUSHER_UID: ${{ secrets.WXPUSHER_UID }}
-        run: python3 scripts/notify.py${{ inputs.test_push && ' --test' || '' }}
+        run: python3 scripts/notify.py --test
 
       - name: 提交数据更新
         run: |

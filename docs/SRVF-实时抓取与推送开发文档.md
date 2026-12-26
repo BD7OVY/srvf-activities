@@ -60,7 +60,7 @@
         │ 静态数据兜底（链路 C）
 ┌───────┴──────────────────────────────────────────────────────────────┐
 │ GitHub Actions update.yml（约每 20 分钟，高峰会延迟）                  │
-│  scrape.py → data/activities.json → notify.py → data/push_queue.json │
+│  scrape.py → data/activities.json（仅静态快照，不定时推送）            │
 │  git commit & push → GitHub Pages 更新                               │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -124,7 +124,10 @@
 
 ### 4.2 为什么推送不需要 GitHub Actions
 
-原来的 `notify.py` + `data/push_queue.json` 仍在仓库里，作为静态数据链路的兜底和手动测试入口（可在 Actions 页面勾选「发送一条 WxPusher 测试推送」），但**不再承担及时通知**。原因是 Actions 免费版 cron 延迟严重：tid=19772 发于 12-25 10:11，而线上最后一次 Actions 抓取停在 09:03，5 个多小时没跑，新帖根本没进入 `activities.json`，自然无从推送。
+原来的 `notify.py` + `data/push_queue.json` 仍在仓库里，仅保留为手动测试入口（可在 Actions 页面勾选「发送一条 WxPusher 测试推送」），**定时 workflow 已不再调用 `notify.py`**。有两个原因：
+
+1. Actions 免费版 cron 延迟严重：tid=19772 发于 12-25 10:11，而线上最后一次 Actions 抓取停在 09:03，5 个多小时没跑，新帖根本没进入 `activities.json`，自然无从推送。
+2. **双推送源各自去重会造成重复推送**：Worker 用 KV `pushed_tids` 去重、Actions 用 `data/push_queue.json` 去重，两边互不通气。12-25 夜间 23:32 的事故即因此发生——白天 Worker 已推 19771~19774，夜间 Actions 补跑时 `activities.json` 仍停在 19770，于是把同样 4 条全量重推一遍。此后定时链路只做静态快照，推送统一归 Worker。
 
 迁到 Worker 后，检测、抓取、推送、去重全部在 Cloudflare 边缘一次完成，不依赖仓库文件更新，实测 **15:27:24 成功推送 tid=19772**（就是那条「20261227 元旦演习通信方案商讨」）。
 
@@ -133,7 +136,7 @@
 | 凭证 | 存放位置 | 用途 |
 |---|---|---|
 | `WXPUSHER_SPT` | Cloudflare Worker → 设置 → 变量和机密（勾「密钥」） | Worker Cron 推送，代码里只读 `env.WXPUSHER_SPT` |
-| `WXPUSHER_SPT` | GitHub 仓库 Secrets | `notify.py` 兜底/测试推送 |
+| `WXPUSHER_SPT` | GitHub 仓库 Secrets | `notify.py` 仅手动测试推送时读取 |
 | `SRVF_STATE` | Cloudflare KV 命名空间 | 存 `pushed_tids` 已推 tid 数组 |
 
 公开页面、公开仓库代码、公开日志里**都没有任何 SPT / UID / sharecode / 真名 / 定位**。Worker 也不提供任何可供外部 HTTP 请求触发推送的入口——只能由 Cron 触发。
@@ -145,10 +148,11 @@
 `BD7OVY/srvf-activities` 仓库里的 `.github/workflows/update.yml`：
 
 - `schedule: '*/20 * * * *'` + `workflow_dispatch` 手动触发（带 `test_push` 开关）。
-- 步骤：`actions/checkout@v4` → `python3 scripts/scrape.py`（只扫列表前 3 页、增量抓新 tid、未结束活动每 6 小时重抓、结束超 90 天归档剔除）→ `python3 scripts/notify.py`（从环境变量读 Secrets，队列去重 + 10/30/60 分钟退避重试，日志脱敏）→ `git commit & push` 更新 `data/activities.json`、`scripts/state.json`、`data/push_queue.json`，触发 GitHub Pages 更新。
+- 步骤：`actions/checkout@v4` → `python3 scripts/scrape.py`（只扫列表前 3 页、增量抓新 tid、未结束活动每 6 小时重抓、结束超 90 天归档剔除）→ `git commit & push` 更新 `data/activities.json`、`scripts/state.json`、`data/push_queue.json`，触发 GitHub Pages 更新。
+- `notify.py` 加了 `if: ${{ inputs.test_push }}`：只在手动勾选测试开关时执行 `--test`，**定时运行不推送**，避免与 Worker 重复发消息。
 - 统一用 `CN_TZ = timezone(timedelta(hours=8))` 输出北京时间 ISO，修复了早期 Actions runner 为 UTC 导致时间错 8 小时的问题。
 
-它现在的定位是：**给页面提供一份永远可用的静态 JSON 兜底**，并保留手动测试推送的能力；实时性由 Worker 负责。
+它现在的定位是：**给页面提供一份永远可用的静态 JSON 兜底**，并保留手动测试推送的能力；实时通知与去重统一由 Worker 负责。
 
 ---
 
@@ -181,7 +185,7 @@
 | `index.html` | `srvf-activities/` | 活动汇总页：蓝色主题、排序、顶部提示、到顶/到底、「我的报名」 |
 | `scripts/live.js` | `srvf-activities/scripts/` | 浏览器端实时抓取、解析、四级降级、`fresh=1` 刷新 |
 | `scripts/scrape.py` | 同上 | Python 抓取器（Actions 用），含 `extract_td_body` 深度配对 |
-| `scripts/notify.py` | 同上 | Actions 侧 WxPusher 推送与队列，支持 `--test` 手动测试 |
+| `scripts/notify.py` | 同上 | Actions 侧手动测试推送脚本（支持多人），定时运行已禁用 |
 | `.github/workflows/update.yml` | `srvf-activities/.github/workflows/` | Actions 定时任务定义 |
 | `data/activities.json` | `srvf-activities/data/` | 静态活动数据快照（页面兜底） |
 | `data/push_queue.json` / `scripts/state.json` | 同上 | Actions 侧推送队列/基线、详情缓存状态 |
@@ -217,6 +221,7 @@
 6. **验收通过**：2026-12-25 15:27:24 收到 tid=19772 推送，标题、时间、地点、类型、发帖人、简要、原帖与汇总页链接均正确。
 7. **保留全量新增 tid 推送**：tid=19773 是 12-25 补发的已结束活动（活动时间 2026-12-22 11:09），网页端默认「待参加」视图会隐藏它（点「全部」可见），但已推送到 WxPusher App。按用户要求，推送端**不做活动时间过滤**，所有新增 tid 一律推送，避免漏看事后补发的活动；两边定位不同：网页端默认看待参加，推送端负责不漏任何新帖。
 8. **源站节能与多人推送**：实测 srvf.cn 为 IIS + WAF 动态页（`no-store`、每次新 saltkey、列表 76KB/详情 56KB、串行中位 4~5s），5 分钟频率约 0.013 req/s 不会压垮源站，但原实现每轮固定重抓 3 条详情且未读缓存。改为缓存优先 + 无新帖跳过详情 + 失败退避（15s/1.5s）+ 前端 60s 冷却与 `MAX_DETAILS=6`；同时将单 SPT 扩展为官方 `sptList`（最多 10 人）与 `appToken`+`uids`/`topicIds` 标准多人接口，Actions 侧 `notify.py` 同步支持。
+9. **消除双推送源重复（12-25 夜间事故）**：Worker 白天已推 19771~19774，Actions 23:26 延迟补跑时 `data/activities.json` 仍停在 19770，其 `notify.py` 按自己的 `push_queue.json` 去重，于 23:32 把同样 4 条重推一遍。根因是两条链路各自维护去重状态；修复为 `update.yml` 的 `notify.py` 步骤加 `if: ${{ inputs.test_push }}`，定时只做静态快照，推送与去重只留 Worker 一处。
 
 ---
 
