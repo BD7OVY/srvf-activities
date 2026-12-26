@@ -1,10 +1,10 @@
-name: 定时抓取活动数据
+name: 手动更新活动静态快照
 
+# 定时抓取已停用：新帖检测、网站缓存刷新与 WxPusher App 推送统一由 Cloudflare Worker Cron 负责，
+# 避免 Action 与 Worker 双链路重复访问 srvf.cn（防屏蔽）及重复推送。
+# 本工作流仅保留手动触发，用于需要时刷新 data/activities.json 静态兜底数据或测试推送通道。
 on:
-  schedule:
-    # 每 20 分钟一次（GitHub 高峰期可能延迟/跳过，加密调度以提高命中率）
-    - cron: '*/20 * * * *'
-  workflow_dispatch: # 允许在 Actions 页面手动触发
+  workflow_dispatch: # 在 Actions 页面手动触发
     inputs:
       test_push:
         description: '发送一条 WxPusher 测试推送（不写队列）'
