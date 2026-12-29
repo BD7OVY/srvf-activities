@@ -99,6 +99,23 @@ input{font-family:inherit}
 .mybar .my-ok{background:var(--blue);color:#fff;font-weight:600}
 .mybar .my-cancel{background:var(--fill);color:var(--label)}
 
+/* ===== 活动时间筛选 ===== */
+.datebar{display:flex;flex-direction:column;gap:7px;background:var(--fill);border-radius:12px;padding:8px}
+.date-quicks{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.date-quick{appearance:none;border:none;background:var(--card);color:var(--label);font-size:12px;font-weight:500;border-radius:8px;padding:5px 11px;cursor:pointer;transition:background .15s,transform .12s}
+.date-quick:active{transform:scale(.95)}
+.date-quick.active{background:var(--blue);color:#fff;font-weight:600}
+.date-clear{margin-left:auto;appearance:none;border:none;background:var(--blue-bg);color:var(--blue);font-size:12px;font-weight:600;border-radius:8px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+.date-clear:disabled{opacity:.4;cursor:default}
+.date-range{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.date-range input[type=date]{appearance:none;border:none;background:var(--card);color:var(--label);border-radius:8px;padding:6px 9px;font-size:13px;outline:none;min-width:0;flex:1 1 130px;color-scheme:light}
+@media (prefers-color-scheme:dark){.date-range input[type=date]{color-scheme:dark}}
+.date-sep{color:var(--label2);font-size:12px;flex-shrink:0}
+.date-summary{font-size:12px;color:var(--label2);display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 2px}
+.date-summary b{color:var(--blue);font-weight:600}
+.empty-date{margin-top:8px;font-size:12px;color:var(--label2);line-height:1.6}
+.date-empty-btn{margin-top:10px;appearance:none;border:none;background:var(--blue);color:#fff;border-radius:9px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}
+
 /* ===== 分组卡片列表 ===== */
 .list{flex:1;padding:12px 12px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
 .card{background:var(--card);border-radius:14px;padding:12px 12px 11px;border:.5px solid var(--sep);box-shadow:var(--shadow);cursor:pointer;transition:transform .15s,opacity .15s;display:flex;gap:11px}
@@ -239,6 +256,20 @@ input{font-family:inherit}
       <button class="my-cancel" id="myClear" title="清除本机昵称">清除</button>
       <button class="my-cancel" id="myCancel">取消</button>
     </div>
+    <div class="datebar" id="dateBar">
+      <div class="date-quicks">
+        <button class="date-quick" data-quick="today">今天</button>
+        <button class="date-quick" data-quick="week">本周</button>
+        <button class="date-quick" data-quick="month">本月</button>
+        <button class="date-clear" id="dateClear" disabled>清除时间</button>
+      </div>
+      <div class="date-range">
+        <input type="date" id="dateFrom" aria-label="活动开始日期">
+        <span class="date-sep">至</span>
+        <input type="date" id="dateTo" aria-label="活动结束日期">
+      </div>
+      <div class="date-summary" id="dateSummary" hidden></div>
+    </div>
   </div>
 
   <main class="list" id="list">
@@ -284,7 +315,10 @@ input{font-family:inherit}
     status: 'todo',         // todo | upcoming | ongoing | ended | all
     keyword: '',
     myName: '',             // 论坛昵称，仅存本机 localStorage
-    mine: false             // 是否只看我报名的活动
+    mine: false,            // 是否只看我报名的活动
+    dateFrom: '',           // 活动时间筛选起日 YYYY-MM-DD（含）
+    dateTo: '',             // 活动时间筛选止日 YYYY-MM-DD（含）
+    dateQuick: ''           // today | week | month | ''
   };
 
   // ---------- 工具 ----------
@@ -310,6 +344,32 @@ input{font-family:inherit}
   function fmtFull(d){ return fmtDate(d)+' '+p2(d.getHours())+':'+p2(d.getMinutes())+' '+WD[d.getDay()]; }
   function sameDay(a,b){ return a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
   function dayDiff(a,b){ var x=new Date(a.getFullYear(),a.getMonth(),a.getDate()), y=new Date(b.getFullYear(),b.getMonth(),b.getDate()); return Math.round((x-y)/86400000); }
+  // 活动时间筛选：本地日期（周一为一周起点），YYYY-MM-DD 字典序即日期序
+  function mondayOf(d){
+    var x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    x.setDate(x.getDate() - (x.getDay() + 6) % 7);
+    return x;
+  }
+  function quickRange(q){
+    var now = new Date(), from, to;
+    if(q === 'today'){
+      from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      to = new Date(from);
+    } else if(q === 'week'){
+      from = mondayOf(now);
+      to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 6);
+    } else if(q === 'month'){
+      from = new Date(now.getFullYear(), now.getMonth(), 1);
+      to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    } else return null;
+    return { from: fmtDate(from), to: fmtDate(to) };
+  }
+  function dateLabel(){
+    if(state.dateQuick === 'today') return '今天';
+    if(state.dateQuick === 'week') return '本周';
+    if(state.dateQuick === 'month') return '本月';
+    return '自定义';
+  }
 
   // ---------- 数据处理 ----------
   function process(p){
@@ -392,6 +452,13 @@ input{font-family:inherit}
         var hay = (p.title + ' ' + p.author + ' ' + p.location).toLowerCase();
         if(hay.indexOf(kw) < 0) return false;
       }
+      // 按活动开始日期（本地）闭区间筛选；时间待定的活动不参与匹配
+      if(state.dateFrom || state.dateTo){
+        if(!p.start) return false;
+        var d = fmtDate(p.start);
+        if(state.dateFrom && d < state.dateFrom) return false;
+        if(state.dateTo && d > state.dateTo) return false;
+      }
       return true;
     });
   }
@@ -422,13 +489,36 @@ input{font-family:inherit}
     btn.textContent = state.mine ? ('👤 我的报名 (' + filtered().length + ')') : '👤 我的报名';
   }
 
+  function renderDateUI(matchCount){
+    var on = !!(state.dateFrom || state.dateTo);
+    $('#dateFrom').value = state.dateFrom;
+    $('#dateTo').value = state.dateTo;
+    document.querySelectorAll('.date-quick').forEach(function(b){
+      b.classList.toggle('active', b.getAttribute('data-quick') === state.dateQuick);
+    });
+    $('#dateClear').disabled = !on;
+    var sum = $('#dateSummary');
+    if(!on){ sum.hidden = true; sum.innerHTML = ''; return; }
+    sum.innerHTML = '<span>🕒 活动时间：' + dateLabel() + '（' +
+      (state.dateFrom || '不限') + ' 至 ' + (state.dateTo || '不限') + '）</span>' +
+      '<b>匹配 ' + matchCount + ' 场</b>';
+    sum.hidden = false;
+  }
+
   function render(){
     updateMyUI();
     var list = $('#list');
     var data = sortPosts(filtered());
+    renderDateUI(data.length);
     if(!data.length){
-      list.innerHTML = '<div class="empty"><div class="icon">📭</div>' +
-        (state.keyword ? '没有匹配「'+escapeHTML(state.keyword)+'」的活动' : '该分类下暂无活动') + '</div>';
+      var msg = state.keyword ? '没有匹配「'+escapeHTML(state.keyword)+'」的活动'
+              : ((state.dateFrom || state.dateTo) ? '当前条件下暂无活动' : '该分类下暂无活动');
+      var tip = (state.dateFrom || state.dateTo)
+        ? '<div class="empty-date">当前时间筛选：' + dateLabel() + '（' +
+          escapeHTML(state.dateFrom || '不限') + ' 至 ' + escapeHTML(state.dateTo || '不限') + '）</div>' +
+          '<button class="date-empty-btn" id="clearDateEmpty">清除时间筛选</button>'
+        : '';
+      list.innerHTML = '<div class="empty"><div class="icon">📭</div>' + msg + tip + '</div>';
       return;
     }
     var html = data.map(function(p){
@@ -680,8 +770,39 @@ input{font-family:inherit}
     $('#searchClear').addEventListener('click', function(){
       $('#searchInput').value = ''; state.keyword = ''; render(); $('#searchInput').focus();
     });
+    // 活动时间筛选
+    function applyDateRange(from, to, quick){
+      state.dateFrom = from;
+      state.dateTo = to;
+      state.dateQuick = quick || '';
+      render();
+    }
+    function clearDate(){
+      applyDateRange('', '', '');
+      toast('已清除时间筛选');
+    }
+    document.querySelectorAll('.date-quick').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var q = btn.getAttribute('data-quick');
+        if(state.dateQuick === q){ clearDate(); return; }
+        var r = quickRange(q);
+        applyDateRange(r.from, r.to, q);
+      });
+    });
+    function onDateInput(){
+      var f = $('#dateFrom').value, t = $('#dateTo').value;
+      if(f && t && f > t){
+        var tmp = f; f = t; t = tmp;
+        toast('起止日期已自动调正');
+      }
+      applyDateRange(f, t, '');
+    }
+    $('#dateFrom').addEventListener('change', onDateInput);
+    $('#dateTo').addEventListener('change', onDateInput);
+    $('#dateClear').addEventListener('click', clearDate);
     // 列表点击（复制按钮优先，避免冒泡触发详情）
     $('#list').addEventListener('click', function(e){
+      if(e.target.closest('#clearDateEmpty')){ clearDate(); return; }
       var cp = e.target.closest('[data-copy]');
       if(cp){
         e.stopPropagation();
