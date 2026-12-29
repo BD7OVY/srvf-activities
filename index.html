@@ -237,6 +237,20 @@ input{font-family:inherit}
       <button class="chip" data-status="ended">已结束<i id="c-ended">·</i></button>
       <button class="chip" data-status="all">全部<i id="c-all">·</i></button>
     </div>
+    <div class="datebar" id="dateBar">
+      <div class="date-quicks">
+        <button class="date-quick" data-quick="today">今天</button>
+        <button class="date-quick" data-quick="week">本周</button>
+        <button class="date-quick" data-quick="month">本月</button>
+        <button class="date-clear" id="dateClear" disabled>清除时间</button>
+      </div>
+      <div class="date-range">
+        <input type="date" id="dateFrom" aria-label="活动开始日期">
+        <span class="date-sep">至</span>
+        <input type="date" id="dateTo" aria-label="活动结束日期">
+      </div>
+      <div class="date-summary" id="dateSummary" hidden></div>
+    </div>
     <div class="sorts">
       <button class="sort-btn" data-sort="activity" data-order="desc">活动时间：从晚到近</button>
       <button class="sort-btn active" data-sort="activity" data-order="asc">活动时间：从近到晚</button>
@@ -255,20 +269,6 @@ input{font-family:inherit}
       <button class="my-ok" id="myOk">确定</button>
       <button class="my-cancel" id="myClear" title="清除本机昵称">清除</button>
       <button class="my-cancel" id="myCancel">取消</button>
-    </div>
-    <div class="datebar" id="dateBar">
-      <div class="date-quicks">
-        <button class="date-quick" data-quick="today">今天</button>
-        <button class="date-quick" data-quick="week">本周</button>
-        <button class="date-quick" data-quick="month">本月</button>
-        <button class="date-clear" id="dateClear" disabled>清除时间</button>
-      </div>
-      <div class="date-range">
-        <input type="date" id="dateFrom" aria-label="活动开始日期">
-        <span class="date-sep">至</span>
-        <input type="date" id="dateTo" aria-label="活动结束日期">
-      </div>
-      <div class="date-summary" id="dateSummary" hidden></div>
     </div>
   </div>
 
