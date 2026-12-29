@@ -3,50 +3,97 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+/* 首屏前应用已保存的主题，避免闪烁 */
+(function(){
+  var t = 'system';
+  try{ t = localStorage.getItem('srvf_theme') || 'system'; }catch(e){}
+  if(['light','dark','system'].indexOf(t) < 0) t = 'system';
+  document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
 <meta name="description" content="深圳公益救援志愿者联合会论坛活动聚合，定时自动抓取，按活动时间/发帖时间排序">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚨</text></svg>">
 <title>SRVF 活动汇总 · 深圳公益救援论坛活动聚合</title>
 <style>
 /* iOS 风格：系统色板 + 毛玻璃导航 + 分组卡片 + Sheet 弹窗 */
+/* 柔和低眩光色板：白天 / 夜间 / 跟随系统（data-theme 由脚本写入 <html>） */
 :root{
   --bg:#f2f2f7;
   --card:#ffffff;
-  --nav:rgba(249,249,249,.82);
+  --nav:rgba(249,249,250,.86);
   --sep:rgba(60,60,67,.12);
-  --label:#000000;
-  --label2:rgba(60,60,67,.6);
-  --label3:rgba(60,60,67,.3);
-  --blue:#007aff;
-  --blue-bg:rgba(0,122,255,.1);
-  --green:#34c759;
-  --green-bg:rgba(52,199,89,.12);
-  --orange:#ff9500;
-  --orange-bg:rgba(255,149,0,.12);
-  --red:#ff3b30;
-  --red-bg:rgba(255,59,48,.1);
+  --label:#1c1c1e;
+  --label2:rgba(60,60,67,.75);
+  --label3:rgba(60,60,67,.72);
+  --blue:#0068dc;
+  --blue-bg:rgba(0,104,220,.1);
+  --green:#167a37;
+  --green-bg:rgba(22,122,55,.12);
+  --orange:#a65c00;
+  --orange-bg:rgba(255,149,0,.14);
+  --red:#cc3026;
+  --red-bg:rgba(204,48,38,.1);
   --fill:rgba(118,118,128,.12);
   --shadow:0 1px 3px rgba(0,0,0,.04),0 4px 14px rgba(0,0,0,.04);
+  --blue-fill:#0068dc;
+  --green-fill:#167a37;
+  --orange-fill:#a65c00;
+  --red-fill:#cc3026;
+  --on-fill:#ffffff;
+  color-scheme:light;
 }
 @media (prefers-color-scheme:dark){
-  :root{
-    --bg:#000000;
-    --card:#1c1c1e;
-    --nav:rgba(28,28,30,.82);
-    --sep:rgba(84,84,88,.6);
-    --label:#ffffff;
-    --label2:rgba(235,235,245,.6);
-    --label3:rgba(235,235,245,.3);
-    --blue:#0a84ff;
-    --blue-bg:rgba(10,132,255,.18);
-    --green:#30d158;
-    --green-bg:rgba(48,209,88,.16);
-    --orange:#ff9f0a;
-    --orange-bg:rgba(255,159,10,.16);
-    --red:#ff453a;
-    --red-bg:rgba(255,69,58,.16);
-    --fill:rgba(118,118,128,.24);
-    --shadow:0 1px 3px rgba(0,0,0,.25);
+  :root:not([data-theme="light"]){
+    --bg:#101114;
+    --card:#1c1d21;
+    --nav:rgba(28,29,33,.86);
+    --sep:rgba(235,235,245,.14);
+    --label:#f2f2f7;
+    --label2:rgba(235,235,245,.72);
+    --label3:rgba(235,235,245,.45);
+    --blue:#7cbcff;
+    --blue-bg:rgba(124,188,255,.16);
+    --green:#63d68c;
+    --green-bg:rgba(99,214,140,.14);
+    --orange:#ffb75c;
+    --orange-bg:rgba(255,183,92,.14);
+    --red:#ff7b70;
+    --red-bg:rgba(255,123,112,.14);
+    --fill:rgba(142,142,150,.22);
+    --shadow:0 1px 3px rgba(0,0,0,.3);
+    --blue-fill:#7cbcff;
+    --green-fill:#63d68c;
+    --orange-fill:#ffb75c;
+    --red-fill:#ff7b70;
+    --on-fill:#11161d;
+    color-scheme:dark;
   }
+}
+:root[data-theme="dark"]{
+  --bg:#101114;
+  --card:#1c1d21;
+  --nav:rgba(28,29,33,.86);
+  --sep:rgba(235,235,245,.14);
+  --label:#f2f2f7;
+  --label2:rgba(235,235,245,.72);
+  --label3:rgba(235,235,245,.45);
+  --blue:#7cbcff;
+  --blue-bg:rgba(124,188,255,.16);
+  --green:#63d68c;
+  --green-bg:rgba(99,214,140,.14);
+  --orange:#ffb75c;
+  --orange-bg:rgba(255,183,92,.14);
+  --red:#ff7b70;
+  --red-bg:rgba(255,123,112,.14);
+  --fill:rgba(142,142,150,.22);
+  --shadow:0 1px 3px rgba(0,0,0,.3);
+  --blue-fill:#7cbcff;
+  --green-fill:#63d68c;
+  --orange-fill:#ffb75c;
+  --red-fill:#ff7b70;
+  --on-fill:#11161d;
+  color-scheme:dark;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth}
@@ -70,6 +117,16 @@ input{font-family:inherit}
 .refresh-btn:active{transform:scale(.95);opacity:.7}
 .refresh-btn.loading{opacity:.6;pointer-events:none}
 
+/* ===== 右上角主题切换（夜间 / 白天 / 跟随系统） ===== */
+.theme-switch{display:flex;justify-content:flex-end;gap:2px;background:var(--fill);border-radius:10px;padding:3px;align-self:flex-end;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.theme-switch::-webkit-scrollbar{display:none}
+.theme-switch button{appearance:none;border:none;background:transparent;color:var(--label2);font-size:11.5px;font-weight:500;border-radius:7px;padding:5px 9px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:3px;transition:background .18s,color .18s,box-shadow .18s,transform .12s}
+.theme-switch button:active{transform:scale(.96)}
+.theme-switch button.active{background:var(--card);color:var(--blue);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+@media (min-width:620px){
+  .theme-switch{position:absolute;top:calc(env(safe-area-inset-top) + 14px);right:16px;z-index:2}
+}
+
 /* ===== 提示卡片 ===== */
 .notice{background:var(--orange-bg);border-radius:12px;margin:12px 12px 0;padding:10px 12px;font-size:12.5px;line-height:1.55;color:var(--orange);display:flex;align-items:flex-start;gap:7px}
 .notice .ni{flex-shrink:0;font-size:14px;line-height:1.4}
@@ -85,7 +142,7 @@ input{font-family:inherit}
 .sorts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .sort-btn{appearance:none;border:none;background:var(--fill);color:var(--label);font-size:12px;border-radius:8px;padding:6px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:3px;white-space:nowrap;transition:background .15s,transform .12s}
 .sort-btn:active{transform:scale(.96)}
-.sort-btn.active{background:var(--blue);color:#fff;font-weight:600}
+.sort-btn.active{background:var(--blue-fill);color:var(--on-fill);font-weight:600}
 .sort-btn .arrow{font-size:11px}
 .search-btn{margin-left:auto;appearance:none;border:none;background:var(--fill);color:var(--blue);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:14px;line-height:1.4}
 .searchbar{display:none;gap:6px;align-items:center}
@@ -96,7 +153,7 @@ input{font-family:inherit}
 .mybar.show{display:flex;flex-wrap:wrap}
 .mybar input{flex:1;appearance:none;border:none;background:var(--card);color:var(--label);border-radius:9px;padding:7px 11px;font-size:15px;outline:none;min-width:150px}
 .mybar button{appearance:none;border:none;border-radius:9px;padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
-.mybar .my-ok{background:var(--blue);color:#fff;font-weight:600}
+.mybar .my-ok{background:var(--blue-fill);color:var(--on-fill);font-weight:600}
 .mybar .my-cancel{background:var(--fill);color:var(--label)}
 
 /* ===== 活动时间筛选 ===== */
@@ -104,17 +161,16 @@ input{font-family:inherit}
 .date-quicks{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .date-quick{appearance:none;border:none;background:var(--card);color:var(--label);font-size:12px;font-weight:500;border-radius:8px;padding:5px 11px;cursor:pointer;transition:background .15s,transform .12s}
 .date-quick:active{transform:scale(.95)}
-.date-quick.active{background:var(--blue);color:#fff;font-weight:600}
+.date-quick.active{background:var(--blue-fill);color:var(--on-fill);font-weight:600}
 .date-clear{margin-left:auto;appearance:none;border:none;background:var(--blue-bg);color:var(--blue);font-size:12px;font-weight:600;border-radius:8px;padding:5px 10px;cursor:pointer;white-space:nowrap}
 .date-clear:disabled{opacity:.4;cursor:default}
 .date-range{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.date-range input[type=date]{appearance:none;border:none;background:var(--card);color:var(--label);border-radius:8px;padding:6px 9px;font-size:13px;outline:none;min-width:0;flex:1 1 130px;color-scheme:light}
-@media (prefers-color-scheme:dark){.date-range input[type=date]{color-scheme:dark}}
+.date-range input[type=date]{appearance:none;border:none;background:var(--card);color:var(--label);border-radius:8px;padding:6px 9px;font-size:13px;outline:none;min-width:0;flex:1 1 130px}
 .date-sep{color:var(--label2);font-size:12px;flex-shrink:0}
 .date-summary{font-size:12px;color:var(--label2);display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 2px}
 .date-summary b{color:var(--blue);font-weight:600}
 .empty-date{margin-top:8px;font-size:12px;color:var(--label2);line-height:1.6}
-.date-empty-btn{margin-top:10px;appearance:none;border:none;background:var(--blue);color:#fff;border-radius:9px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}
+.date-empty-btn{margin-top:10px;appearance:none;border:none;background:var(--blue-fill);color:var(--on-fill);border-radius:9px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer}
 
 /* ===== 分组卡片列表 ===== */
 .list{flex:1;padding:12px 12px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
@@ -132,8 +188,8 @@ input{font-family:inherit}
 .tag{font-size:11px;font-weight:600;border-radius:5px;padding:2px 7px;line-height:1.45;white-space:nowrap}
 .tag.type{background:var(--blue-bg);color:var(--blue)}
 .tag.status-upcoming{background:var(--blue-bg);color:var(--blue)}
-.tag.mine-ok{background:var(--green);color:#fff}
-.tag.mine-wait{background:var(--orange);color:#fff}
+.tag.mine-ok{background:var(--green-fill);color:var(--on-fill)}
+.tag.mine-wait{background:var(--orange-fill);color:var(--on-fill)}
 .tag.status-ongoing{background:var(--green-bg);color:var(--green)}
 .tag.status-ended{background:var(--fill);color:var(--label2)}
 .tag.tbd{background:var(--orange-bg);color:var(--orange)}
@@ -156,7 +212,7 @@ input{font-family:inherit}
 .empty{text-align:center;padding:46px 20px;color:var(--label3);font-size:13px}
 .empty .icon{font-size:34px;margin-bottom:8px}
 .error-box{background:var(--red-bg);border-radius:12px;padding:16px;text-align:center;color:var(--red);font-size:13px}
-.error-box button{margin-top:10px;appearance:none;border:none;background:var(--red);color:#fff;border-radius:9px;padding:7px 18px;font-size:13px;font-weight:600;cursor:pointer}
+.error-box button{margin-top:10px;appearance:none;border:none;background:var(--red-fill);color:var(--on-fill);border-radius:9px;padding:7px 18px;font-size:13px;font-weight:600;cursor:pointer}
 
 /* ===== 页脚 ===== */
 .foot-note{padding:14px 16px calc(24px + env(safe-area-inset-bottom));text-align:center;font-size:11px;color:var(--label3);line-height:1.8}
@@ -176,7 +232,7 @@ input{font-family:inherit}
 .drow{display:flex;margin-bottom:9px;font-size:13px}
 .drow .k{width:76px;flex-shrink:0;color:var(--label2)}
 .drow .v{flex:1;color:var(--label);word-break:break-all}
-.drow .v .go{display:inline-flex;align-items:center;margin-left:8px;padding:2px 10px;background:var(--blue);color:#fff;font-size:11px;font-weight:600;border-radius:6px;text-decoration:none;white-space:nowrap}
+.drow .v .go{display:inline-flex;align-items:center;margin-left:8px;padding:2px 10px;background:var(--blue-fill);color:var(--on-fill);font-size:11px;font-weight:600;border-radius:6px;text-decoration:none;white-space:nowrap}
 .drow .v .cp{display:inline-flex;align-items:center;margin-left:8px;padding:2px 10px;background:var(--blue-bg);color:var(--blue);font-size:11px;font-weight:600;border-radius:6px;white-space:nowrap;cursor:pointer}
 .dcontent{margin-top:6px;background:var(--card);border:.5px solid var(--sep);border-radius:10px;padding:11px 12px;font-size:12.5px;color:var(--label2);line-height:1.75;white-space:pre-wrap;word-break:break-all;max-height:300px;overflow-y:auto}
 .my-hint{margin-bottom:10px;padding:8px 10px;border-radius:9px;background:var(--blue-bg);color:var(--blue);font-size:12px;font-weight:600}
@@ -217,6 +273,11 @@ input{font-family:inherit}
   <header class="hero">
     <h1><span class="logo">🚨</span>SRVF 活动汇总</h1>
     <div class="sub">深圳市公益救援志愿者联合会 · 论坛活动自动聚合</div>
+    <div class="theme-switch" id="themeSwitch" role="group" aria-label="主题显示模式">
+      <button type="button" data-theme="dark" title="夜间模式">🌙 夜间模式</button>
+      <button type="button" data-theme="light" title="白天模式">☀️ 白天模式</button>
+      <button type="button" data-theme="system" title="跟随系统">🖥 跟随系统</button>
+    </div>
     <div class="hero-meta">
       <span class="pill" id="metaCount">加载中…</span>
       <span class="pill" id="metaUpdate">最近更新 --</span>
@@ -858,6 +919,40 @@ input{font-family:inherit}
       c.classList.toggle('active', c.getAttribute('data-status') === state.status);
     });
   }
+
+  // ---------- 主题显示切换 ----------
+  function applyTheme(mode){
+    document.documentElement.setAttribute('data-theme', mode);
+    document.querySelectorAll('#themeSwitch button').forEach(function(b){
+      var on = b.getAttribute('data-theme') === mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function initTheme(){
+    var saved = 'system';
+    try{ saved = localStorage.getItem('srvf_theme') || 'system'; }catch(_){}
+    if(['light','dark','system'].indexOf(saved) < 0) saved = 'system';
+    applyTheme(saved);
+    var sw = document.getElementById('themeSwitch');
+    if(sw) sw.addEventListener('click', function(e){
+      var b = e.target.closest('button[data-theme]');
+      if(!b) return;
+      var mode = b.getAttribute('data-theme');
+      try{ localStorage.setItem('srvf_theme', mode); }catch(_){}
+      applyTheme(mode);
+    });
+    // 跟随系统：CSS 媒体查询自动生效，这里同步监听以便系统外观变化时刷新状态
+    var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    if(mq){
+      var onChange = function(){
+        if(document.documentElement.getAttribute('data-theme') === 'system') applyTheme('system');
+      };
+      if(mq.addEventListener) mq.addEventListener('change', onChange);
+      else if(mq.addListener) mq.addListener(onChange);
+    }
+  }
+  initTheme();
 
   restore(); bind(); renderSortBtns(); load();
 })();
